@@ -857,14 +857,10 @@ pub mod sysinfo {
         /// Every process as last measured, in the order of their PIDs.
         pub fn processes(&self) -> Vec<Process> {
             let state = self.state.lock();
-            let mut processes = state
-                .system
-                .processes()
-                .values()
-                .map(|process| Process::observed(&self.state, &state, process))
-                .collect::<Vec<_>>();
-            processes.sort_by_key(|process| process.pid);
-            processes
+            let mut processes = state.system.processes().values().collect::<Vec<_>>();
+            // PIDs are unique in the snapshot. Order references before building their Lua handles.
+            processes.sort_unstable_by_key(|process| process.pid());
+            processes.into_iter().map(|process| Process::observed(&self.state, &state, process)).collect()
         }
     }
 
