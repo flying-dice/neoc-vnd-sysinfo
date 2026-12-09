@@ -25,9 +25,9 @@
 //! A held handle is checked once, when it is acquired, and never again: acquiring is not a second look at a PID.
 //! No path in here falls back to a PID-only signal after an identity or permission failure.
 
-use ::sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use si::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
-use crate::sysinfo::{Binding, Error};
+use crate::api::{Binding, Error};
 
 /// Which signal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,8 +54,12 @@ pub(crate) use imp::Held;
 pub(crate) fn live_start_time(pid: u32) -> Option<u64> {
     let mut system = System::new();
     let pid = Pid::from_u32(pid);
-    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
-    system.process(pid).map(::sysinfo::Process::start_time)
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    system.process(pid).map(si::Process::start_time)
 }
 
 /// This platform gives a finer start time than `sysinfo`'s whole seconds (Linux, Windows). Where it does, a process
@@ -96,7 +100,12 @@ pub(crate) fn same_identity(
 /// backends use it.
 #[cfg(unix)]
 fn check_identity(pid: u32, observed: u64, fine: Option<u64>) -> Result<(), Error> {
-    same_identity(observed, fine, live_start_time(pid), fine.and_then(|_| fine_start(pid)))
+    same_identity(
+        observed,
+        fine,
+        live_start_time(pid),
+        fine.and_then(|_| fine_start(pid)),
+    )
 }
 
 /// What an error number from a signal call means: only the numbers that say so are `process_gone` and
@@ -106,8 +115,12 @@ pub(crate) fn errno_error(errno: rustix::io::Errno) -> Error {
     use rustix::io::Errno;
     match errno {
         Errno::SRCH => Error::ProcessGone,
-        Errno::PERM => Error::PermissionDenied { reason: errno.to_string() },
-        other => Error::Failed { reason: other.to_string() },
+        Errno::PERM => Error::PermissionDenied {
+            reason: errno.to_string(),
+        },
+        other => Error::Failed {
+            reason: other.to_string(),
+        },
     }
 }
 
@@ -154,13 +167,16 @@ mod imp {
     use rustix::process::{PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 
     use super::{Capability, Sig, check_identity, errno_error as from_errno};
-    use crate::sysinfo::{Binding, Error};
+    use crate::api::{Binding, Error};
 
     /// A process, held by its `pidfd`. Dropping it closes the descriptor.
     pub(crate) struct Held(OwnedFd);
 
     pub(super) fn capability() -> Capability {
-        Capability { terminate: true, binding: Binding::Pidfd }
+        Capability {
+            terminate: true,
+            binding: Binding::Pidfd,
+        }
     }
 
     pub(super) fn signal(sig: Sig) -> Signal {
@@ -171,15 +187,21 @@ mod imp {
     }
 
     pub(super) fn raw_pid(pid: u32) -> Result<rustix::process::Pid, Error> {
-        i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw).ok_or_else(|| Error::Unsupported {
-            reason: format!("{pid} is not a process id that can be signalled"),
-        })
+        i32::try_from(pid)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+            .ok_or_else(|| Error::Unsupported {
+                reason: format!("{pid} is not a process id that can be signalled"),
+            })
     }
 
     /// The process the descriptor holds has exited (it is a zombie or gone): a `pidfd` becomes readable then.
     fn exited(fd: &OwnedFd) -> Result<bool, Error> {
         let mut fds = [PollFd::new(fd, PollFlags::IN)];
-        let none = Timespec { tv_sec: 0, tv_nsec: 0 };
+        let none = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
         match poll(&mut fds, Some(&none)) {
             Ok(ready) => Ok(ready > 0),
             Err(why) => Err(from_errno(why)),
@@ -194,7 +216,11 @@ mod imp {
         after.split_whitespace().nth(19)?.parse().ok()
     }
 
-    pub(super) fn acquire(pid: u32, observed: u64, fine: Option<u64>) -> Result<Option<Held>, Error> {
+    pub(super) fn acquire(
+        pid: u32,
+        observed: u64,
+        fine: Option<u64>,
+    ) -> Result<Option<Held>, Error> {
         let raw = raw_pid(pid)?;
         match pidfd_open(raw, PidfdFlags::empty()) {
             Ok(fd) => {
@@ -244,13 +270,16 @@ mod imp {
     use rustix::process::{Pid, Signal, kill_process};
 
     use super::{Capability, Sig, check_identity, errno_error};
-    use crate::sysinfo::{Binding, Error};
+    use crate::api::{Binding, Error};
 
     /// Nothing to hold on this platform: the type is there so the callers do not differ.
     pub(crate) struct Held;
 
     pub(super) fn capability() -> Capability {
-        Capability { terminate: true, binding: Binding::StartTime }
+        Capability {
+            terminate: true,
+            binding: Binding::StartTime,
+        }
     }
 
     /// No finer start time here: the one `sysinfo` reads, in whole seconds, is all there is.
@@ -258,7 +287,11 @@ mod imp {
         None
     }
 
-    pub(super) fn acquire(pid: u32, observed: u64, fine: Option<u64>) -> Result<Option<Held>, Error> {
+    pub(super) fn acquire(
+        pid: u32,
+        observed: u64,
+        fine: Option<u64>,
+    ) -> Result<Option<Held>, Error> {
         check_identity(pid, observed, fine)?;
         Ok(None)
     }
@@ -270,9 +303,12 @@ mod imp {
         _held: Option<&Held>,
         sig: Sig,
     ) -> Result<(), Error> {
-        let raw = i32::try_from(pid).ok().and_then(Pid::from_raw).ok_or_else(|| Error::Unsupported {
-            reason: format!("{pid} is not a process id that can be signalled"),
-        })?;
+        let raw = i32::try_from(pid)
+            .ok()
+            .and_then(Pid::from_raw)
+            .ok_or_else(|| Error::Unsupported {
+                reason: format!("{pid} is not a process id that can be signalled"),
+            })?;
         // The check and the signal are two steps here: the residual race, documented in this file's header.
         check_identity(pid, observed, fine)?;
         let signal = match sig {
@@ -299,7 +335,7 @@ mod imp {
     };
 
     use super::{Capability, Sig};
-    use crate::sysinfo::{Binding, Error};
+    use crate::api::{Binding, Error};
 
     /// A process, held by a handle with the rights to wait for it and to end it. Dropping it closes the handle.
     pub(crate) struct Held(HANDLE);
@@ -327,13 +363,17 @@ mod imp {
         /// When the process this handle holds was created, in 100 ns ticks (`FILETIME`), or `None` when the system
         /// would not say.
         fn created(&self) -> Option<u64> {
-            let mut times = [FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 }; 4];
+            let mut times = [FILETIME {
+                dwLowDateTime: 0,
+                dwHighDateTime: 0,
+            }; 4];
             let [creation, exit, kernel, user] = &mut times;
             // SAFETY: `self.0` is an open handle with query rights, and each pointer is to a `FILETIME` that lives
             // through the call.
             let read = unsafe { GetProcessTimes(self.0, creation, exit, kernel, user) };
-            (read != 0)
-                .then(|| (u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime))
+            (read != 0).then(|| {
+                (u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime)
+            })
         }
     }
 
@@ -354,16 +394,29 @@ mod imp {
     pub(super) fn capability() -> Capability {
         // No request to stop for a process in general: a console `CTRL_C_EVENT` reaches a process group that shares
         // this one's console, and `WM_CLOSE` a window. Neither is "terminate this process", so there is none.
-        Capability { terminate: false, binding: Binding::ProcessHandle }
+        Capability {
+            terminate: false,
+            binding: Binding::ProcessHandle,
+        }
     }
 
-    pub(super) fn acquire(pid: u32, observed: u64, fine: Option<u64>) -> Result<Option<Held>, Error> {
+    pub(super) fn acquire(
+        pid: u32,
+        observed: u64,
+        fine: Option<u64>,
+    ) -> Result<Option<Held>, Error> {
         if pid == 0 {
-            return Err(Error::Unsupported { reason: "process 0 is the system idle process".to_owned() });
+            return Err(Error::Unsupported {
+                reason: "process 0 is the system idle process".to_owned(),
+            });
         }
         // SAFETY: plain call; the handle (if any) is owned by `Held` from here.
         let handle = unsafe {
-            OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, pid)
+            OpenProcess(
+                PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                0,
+                pid,
+            )
         };
         if handle.is_null() {
             // SAFETY: reads the calling thread's last error.
@@ -371,9 +424,12 @@ mod imp {
                 // `OpenProcess` says "invalid parameter" for a PID no process has.
                 ERROR_INVALID_PARAMETER => Error::ProcessGone,
                 ERROR_ACCESS_DENIED => Error::PermissionDenied {
-                    reason: "the system would not open the process with the right to end it".to_owned(),
+                    reason: "the system would not open the process with the right to end it"
+                        .to_owned(),
                 },
-                other => Error::Failed { reason: format!("OpenProcess failed with system error {other}") },
+                other => Error::Failed {
+                    reason: format!("OpenProcess failed with system error {other}"),
+                },
             });
         }
         let held = Held(handle);
@@ -397,8 +453,9 @@ mod imp {
     ) -> Result<(), Error> {
         if sig == Sig::Terminate {
             return Err(Error::Unsupported {
-                reason: "Windows has no request to stop an arbitrary process: only `kill` is available"
-                    .to_owned(),
+                reason:
+                    "Windows has no request to stop an arbitrary process: only `kill` is available"
+                        .to_owned(),
             });
         }
         // Without a handle held (an unpinned process) one is opened, and checked, for this call.
@@ -406,8 +463,9 @@ mod imp {
         let held = match held {
             Some(held) => held,
             None => {
-                opened = acquire(pid, observed, fine)?
-                    .ok_or_else(|| Error::Failed { reason: "no process handle could be held".to_owned() })?;
+                opened = acquire(pid, observed, fine)?.ok_or_else(|| Error::Failed {
+                    reason: "no process handle could be held".to_owned(),
+                })?;
                 &opened
             }
         };
@@ -422,9 +480,13 @@ mod imp {
             return Err(Error::ProcessGone);
         }
         Err(if last == ERROR_ACCESS_DENIED {
-            Error::PermissionDenied { reason: "the system refused to end the process".to_owned() }
+            Error::PermissionDenied {
+                reason: "the system refused to end the process".to_owned(),
+            }
         } else {
-            Error::Failed { reason: format!("TerminateProcess failed with system error {last}") }
+            Error::Failed {
+                reason: format!("TerminateProcess failed with system error {last}"),
+            }
         })
     }
 }
@@ -436,20 +498,29 @@ mod imp {
 #[cfg(not(any(unix, windows)))]
 mod imp {
     use super::{Capability, Sig};
-    use crate::sysinfo::{Binding, Error};
+    use crate::api::{Binding, Error};
 
     pub(crate) struct Held;
 
     pub(super) fn capability() -> Capability {
-        Capability { terminate: false, binding: Binding::StartTime }
+        Capability {
+            terminate: false,
+            binding: Binding::StartTime,
+        }
     }
 
     pub(super) fn fine_start(_pid: u32) -> Option<u64> {
         None
     }
 
-    pub(super) fn acquire(_pid: u32, _observed: u64, _fine: Option<u64>) -> Result<Option<Held>, Error> {
-        Err(Error::Unsupported { reason: "this platform has no process signals".to_owned() })
+    pub(super) fn acquire(
+        _pid: u32,
+        _observed: u64,
+        _fine: Option<u64>,
+    ) -> Result<Option<Held>, Error> {
+        Err(Error::Unsupported {
+            reason: "this platform has no process signals".to_owned(),
+        })
     }
 
     pub(super) fn send(
@@ -459,6 +530,8 @@ mod imp {
         _held: Option<&Held>,
         _sig: Sig,
     ) -> Result<(), Error> {
-        Err(Error::Unsupported { reason: "this platform has no process signals".to_owned() })
+        Err(Error::Unsupported {
+            reason: "this platform has no process signals".to_owned(),
+        })
     }
 }

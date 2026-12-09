@@ -1,0 +1,17 @@
+# The module kit's view of sysinfo: benched under neoc against Lute's own `@lute/system` (libuv), for the readings
+# both have (memory, the host, the processor). Paths are relative to this file.
+
+[module]
+name = "sysinfo"       # the require and grant name
+path = ".."            # its cargo project
+
+[bench]                 # bench.lua, 8 trials (the kit's defaults)
+max_ratio = 1.5         # fail: more than 50% slower than the reference
+warn_ratio = 1.1        # warn: more than 10% slower
+
+[[reference]]
+name = "lute-system"
+kind = "lute"          # bench.lute.luau on the pinned Lute release (LUTE)
+# `host` is measured and reported but not gated: `host()` reads seven facts (name, OS, OS and kernel versions,
+# architecture, uptime, boot time) and Lute's `@lute/system` offers two of them, so it is not the same work.
+gate = ["memory", "cpu"]

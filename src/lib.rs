@@ -1,8 +1,8 @@
-//! What the machine is doing, and the processes on it: `vnd:sysinfo` (the `sysinfo` crate, with the platform's own
-//! process identity and signals).
+//! What the machine is doing, and the processes on it: `require("@sysinfo")` (the `sysinfo` crate, with the
+//! platform's own process identity and signals).
 //!
 //! ```lua
-//! local sysinfo = require("vnd:sysinfo")
+//! local sysinfo = require("@sysinfo")
 //!
 //! local system = assert(sysinfo.system())
 //! -- a first reading has no CPU load yet: it is measured between two refreshes
@@ -66,7 +66,9 @@
 //! **What a platform does not report** is `nil`, and `system:unsupported()` lists what a whole kind of reading is
 //! missing on this platform (Windows has no load average).
 //!
-//! Waiting: a refresh and a signal run on the blocking pool and the script waits for them.
+//! Waiting: a native module cannot yield, so a refresh and a signal run on the calling thread and the script waits for
+//! them (they are reads of the platform's files and one signal call: nothing here needs a runtime). Other coroutines of
+//! the same script do not run meanwhile.
 //!
 //! The API's rules:
 //! - A failure is the typed `Error` (`too_soon`, `process_gone`, `pid_reused`, `own_process`, `permission_denied`,
@@ -75,25 +77,21 @@
 //!   never `0` and never an error.
 
 // What mlua-ir's macros imply, for the module below: a script's value is read before the call, so a function
-// takes it owned (`needless_pass_by_value`); a module is named after what it exposes (`module_inception`); and the
-// macro creates async functions itself, which the `host` runs as lifecycle leaves (`disallowed_methods`).
-#![allow(
-    clippy::needless_pass_by_value,
-    clippy::module_inception,
-    clippy::disallowed_methods,
-    clippy::must_use_candidate,
-    clippy::return_self_not_must_use
-)]
+// takes it owned (`needless_pass_by_value`).
+#![allow(clippy::needless_pass_by_value)]
+
+use neoc_module::mlua_ir;
 
 mod native;
 
-#[mlua_ir::module("vnd:sysinfo")]
-pub mod sysinfo {
+/// What the machine is doing, and the processes on it.
+#[mlua_ir::module("sysinfo")]
+pub mod api {
     use std::collections::HashMap;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use ::sysinfo as si;
+    use super::mlua_ir;
     use mlua_ir::{LuaError, Object, Shape};
     use parking_lot::Mutex;
     use serde::Serialize;
@@ -132,7 +130,9 @@ pub mod sysinfo {
         },
         /// The process's start time is not known (0: some system processes on macOS and Windows), so nothing tells it
         /// apart from another that is given its PID: no signal is sent to it, and it is not pinned.
-        #[error("the process's start time is not known, so it cannot be told apart from another process")]
+        #[error(
+            "the process's start time is not known, so it cannot be told apart from another process"
+        )]
         UnknownIdentity,
         /// The native reference to the process was released: this handle signals nothing any more. Take a handle
         /// from the system again.
@@ -373,7 +373,8 @@ pub mod sysinfo {
                 Some(last) if now.saturating_duration_since(last) < MIN_CPU_INTERVAL => {
                     let wait = MIN_CPU_INTERVAL - now.saturating_duration_since(last);
                     // rounded up: waiting this long is enough
-                    let retry_after_ms = u32::try_from(wait.as_millis() + 1).unwrap_or(MIN_CPU_INTERVAL_MS);
+                    let retry_after_ms =
+                        u32::try_from(wait.as_millis() + 1).unwrap_or(MIN_CPU_INTERVAL_MS);
                     Err(Error::TooSoon { retry_after_ms })
                 }
                 _ => Ok(()),
@@ -412,7 +413,12 @@ pub mod sysinfo {
     }
 
     /// What a refresh makes of a process it has met before (or not): the same one, seen once more, or a new one.
-    pub(super) fn meet(before: Option<&Seen>, start_time: u64, fine: Option<u64>, issued: &mut u64) -> Seen {
+    pub(super) fn meet(
+        before: Option<&Seen>,
+        start_time: u64,
+        fine: Option<u64>,
+        issued: &mut u64,
+    ) -> Seen {
         match before {
             // confirmed by this sample: a reference to the sighting before it (a row drawn from the sample that was
             // ambiguous) is not this one, so it has a number of its own and the process is chosen again to be acted on
@@ -425,13 +431,20 @@ pub mod sysinfo {
                     ..*seen
                 }
             }
-            Some(seen) if seen.start_time == start_time && seen.fine == fine => {
-                Seen { samples: seen.samples.saturating_add(1), ..*seen }
-            }
+            Some(seen) if seen.start_time == start_time && seen.fine == fine => Seen {
+                samples: seen.samples.saturating_add(1),
+                ..*seen
+            },
             // another process has the PID: it starts again, with no load, and is not the one a reference named
             _ => {
                 *issued += 1;
-                Seen { start_time, fine, generation: *issued, samples: 1, confirmed: !native::FINE_START }
+                Seen {
+                    start_time,
+                    fine,
+                    generation: *issued,
+                    samples: 1,
+                    confirmed: !native::FINE_START,
+                }
             }
         }
     }
@@ -506,9 +519,16 @@ pub mod sysinfo {
         /// last refresh of the CPU): on a platform where reading every process takes a while, counting from when it
         /// began would let the next measurement through at once.
         fn refresh_load_unchecked(&mut self) {
-            self.system
-                .refresh_cpu_specifics(si::CpuRefreshKind::nothing().with_cpu_usage().with_frequency());
-            self.system.refresh_processes_specifics(si::ProcessesToUpdate::All, true, process_kind());
+            self.system.refresh_cpu_specifics(
+                si::CpuRefreshKind::nothing()
+                    .with_cpu_usage()
+                    .with_frequency(),
+            );
+            self.system.refresh_processes_specifics(
+                si::ProcessesToUpdate::All,
+                true,
+                process_kind(),
+            );
             self.load.tick(Instant::now());
             self.record(native::fine_start);
         }
@@ -520,10 +540,16 @@ pub mod sysinfo {
         /// acted on until a refresh confirms it.
         pub(super) fn record(&mut self, fine: impl Fn(u32) -> Option<u64>) {
             let processes = self.system.processes();
-            self.seen.retain(|pid, _| processes.contains_key(&si::Pid::from_u32(*pid)));
+            self.seen
+                .retain(|pid, _| processes.contains_key(&si::Pid::from_u32(*pid)));
             for (pid, process) in processes {
                 let pid = pid.as_u32();
-                let seen = meet(self.seen.get(&pid), process.start_time(), fine(pid), &mut self.issued);
+                let seen = meet(
+                    self.seen.get(&pid),
+                    process.start_time(),
+                    fine(pid),
+                    &mut self.issued,
+                );
                 self.seen.insert(pid, seen);
             }
         }
@@ -547,7 +573,15 @@ pub mod sysinfo {
                         rate(before.transmitted, transmitted, elapsed)?,
                     ))
                 });
-                meters.insert(name.clone(), Meter { received, transmitted, at: now, rates });
+                meters.insert(
+                    name.clone(),
+                    Meter {
+                        received,
+                        transmitted,
+                        at: now,
+                        rates,
+                    },
+                );
             }
             self.meters = meters;
         }
@@ -563,42 +597,47 @@ pub mod sysinfo {
                 let (read, written) = (usage.total_read_bytes, usage.total_written_bytes);
                 let rates = self.disk_meters.get(&key).and_then(|before| {
                     let elapsed = now.saturating_duration_since(before.at);
-                    Some((rate(before.received, read, elapsed)?, rate(before.transmitted, written, elapsed)?))
+                    Some((
+                        rate(before.received, read, elapsed)?,
+                        rate(before.transmitted, written, elapsed)?,
+                    ))
                 });
-                meters.insert(key, Meter { received: read, transmitted: written, at: now, rates });
+                meters.insert(
+                    key,
+                    Meter {
+                        received: read,
+                        transmitted: written,
+                        at: now,
+                        rates,
+                    },
+                );
             }
             self.disk_meters = meters;
         }
 
         /// A live process by its identity: the one that was observed, not another that has its PID.
-        pub(super) fn find(&self, pid: u32, start_time: u64, generation: u64) -> Option<&si::Process> {
+        pub(super) fn find(
+            &self,
+            pid: u32,
+            start_time: u64,
+            generation: u64,
+        ) -> Option<&si::Process> {
             self.system
                 .process(si::Pid::from_u32(pid))
                 .filter(|process| process.start_time() == start_time)
-                .filter(|_| self.seen.get(&pid).is_some_and(|seen| seen.generation == generation))
+                .filter(|_| {
+                    self.seen
+                        .get(&pid)
+                        .is_some_and(|seen| seen.generation == generation)
+                })
         }
-    }
-
-    /// Runs `job` on the blocking pool and waits for it: a refresh reads the platform's files and calls.
-    async fn blocking<F, R>(job: F) -> Result<R, Error>
-    where
-        F: FnOnce() -> Result<R, Error> + Send + 'static,
-        R: Send + 'static,
-    {
-        // Do nothing on the first poll. mlua polls a host call once before it tries to yield, and where Luau
-        // refuses the yield (a `gsub` callback, a metamethod) it drops the call after that poll: a job started now
-        // would signal a process although the script was told the call failed (`std:fs` has the same rule).
-        tokio::task::yield_now().await;
-        tokio::task::spawn_blocking(job)
-            .await
-            .unwrap_or_else(|e| Err(Error::Failed { reason: format!("the job failed: {e}") }))
     }
 
     fn whole(percent: f32) -> f64 {
         f64::from(percent.clamp(0.0, 100.0))
     }
 
-    fn status_of(status: si::ProcessStatus) -> Status {
+    pub(super) fn status_of(status: si::ProcessStatus) -> Status {
         match status {
             si::ProcessStatus::Idle => Status::Idle,
             si::ProcessStatus::Run => Status::Run,
@@ -639,14 +678,29 @@ pub mod sysinfo {
     /// ```
     pub fn capabilities() -> Capabilities {
         let capability = native::capability();
-        Capabilities { terminate: capability.terminate, kill: true, binding: capability.binding }
+        Capabilities {
+            terminate: capability.terminate,
+            kill: true,
+            binding: capability.binding,
+        }
     }
 
     /// A new `System`: measured once, so memory, disks, networks and the process list are there to read and the loads
     /// are `nil` until the next refresh (after `MIN_CPU_INTERVAL_MS`).
-    #[host("Wait")]
-    pub async fn system() -> Result<System, Error> {
-        blocking(|| Ok(System { state: Arc::new(Mutex::new(State::new())) })).await
+    ///
+    /// ```luau
+    /// local system = assert(sysinfo.system())
+    /// assert(system:memory().total > 0)
+    /// -- a first reading has no CPU load: it is `nil`, not zero, until a second refresh measures one
+    /// assert(system:cpu().sampled == false and system:cpu().usage == nil)
+    /// -- and a refresh sooner than `MIN_CPU_INTERVAL_MS` is refused, with how long to wait
+    /// local ok, err = system:refresh_processes()
+    /// assert(ok == nil and err ~= nil and err.kind == "too_soon" and err.retry_after_ms > 0)
+    /// ```
+    pub fn system() -> Result<System, Error> {
+        Ok(System {
+            state: Arc::new(Mutex::new(State::new())),
+        })
     }
 
     // -----------------------------------------------------------------------
@@ -664,60 +718,38 @@ pub mod sysinfo {
         /// Measure the CPU load (of the machine, of each core and of each process) and the process list, together:
         /// they are one measurement over one interval. `too_soon` if the last was less than `MIN_CPU_INTERVAL_MS`
         /// ago; nothing is measured then.
-        #[host("Wait")]
-        pub async fn refresh_processes(&self) -> Result<(), Error> {
-            let state = self.state.clone();
-            blocking(move || state.lock().refresh_load()).await
+        pub fn refresh_processes(&self) -> Result<(), Error> {
+            self.state.lock().refresh_load()
         }
 
         /// Measure memory and swap.
-        #[host("Wait")]
-        pub async fn refresh_memory(&self) -> Result<(), Error> {
-            let state = self.state.clone();
-            blocking(move || {
-                state.lock().system.refresh_memory();
-                Ok(())
-            })
-            .await
+        pub fn refresh_memory(&self) -> Result<(), Error> {
+            self.state.lock().system.refresh_memory();
+            Ok(())
         }
 
         /// Measure the disks: the list, the space on each, and what each read and wrote since the last refresh.
-        #[host("Wait")]
-        pub async fn refresh_disks(&self) -> Result<(), Error> {
-            let state = self.state.clone();
-            blocking(move || {
-                state.lock().measure_disks(Instant::now());
-                Ok(())
-            })
-            .await
+        pub fn refresh_disks(&self) -> Result<(), Error> {
+            self.state.lock().measure_disks(Instant::now());
+            Ok(())
         }
 
         /// Measure the network interfaces: their counters, and the rate since the last refresh over the time that
         /// really passed.
-        #[host("Wait")]
-        pub async fn refresh_networks(&self) -> Result<(), Error> {
-            let state = self.state.clone();
-            blocking(move || {
-                state.lock().measure_networks(Instant::now());
-                Ok(())
-            })
-            .await
+        pub fn refresh_networks(&self) -> Result<(), Error> {
+            self.state.lock().measure_networks(Instant::now());
+            Ok(())
         }
 
         /// Measure everything. `too_soon` is as for `refresh_processes`, and nothing is measured then.
-        #[host("Wait")]
-        pub async fn refresh(&self) -> Result<(), Error> {
-            let state = self.state.clone();
-            blocking(move || {
-                let mut state = state.lock();
-                state.load.check(Instant::now())?;
-                state.system.refresh_memory();
-                let now = Instant::now();
-                state.measure_disks(now);
-                state.measure_networks(now);
-                state.refresh_load()
-            })
-            .await
+        pub fn refresh(&self) -> Result<(), Error> {
+            let mut state = self.state.lock();
+            state.load.check(Instant::now())?;
+            state.system.refresh_memory();
+            let now = Instant::now();
+            state.measure_disks(now);
+            state.measure_networks(now);
+            state.refresh_load()
         }
 
         /// The processor as last measured. `usage` (and each core's) is `nil` until two refreshes of
@@ -740,7 +772,8 @@ pub mod sysinfo {
                 sampled,
                 logical_cores: u32::try_from(cores.len()).unwrap_or(u32::MAX),
                 cores,
-                physical_cores: si::System::physical_core_count().and_then(|n| u32::try_from(n).ok()),
+                physical_cores: si::System::physical_core_count()
+                    .and_then(|n| u32::try_from(n).ok()),
                 brand: state
                     .system
                     .cpus()
@@ -782,7 +815,10 @@ pub mod sysinfo {
                 .iter()
                 .map(|disk| {
                     let mount_point = disk.mount_point().to_string_lossy().into_owned();
-                    let rates = state.disk_meters.get(&mount_point).and_then(|meter| meter.rates);
+                    let rates = state
+                        .disk_meters
+                        .get(&mount_point)
+                        .and_then(|meter| meter.rates);
                     DiskInfo {
                         name: text(disk.name()),
                         mount_point,
@@ -860,14 +896,21 @@ pub mod sysinfo {
             let mut processes = state.system.processes().values().collect::<Vec<_>>();
             // PIDs are unique in the snapshot. Order references before building their Lua handles.
             processes.sort_unstable_by_key(|process| process.pid());
-            processes.into_iter().map(|process| Process::observed(&self.state, &state, process)).collect()
+            processes
+                .into_iter()
+                .map(|process| Process::observed(&self.state, &state, process))
+                .collect()
         }
     }
 
     #[cfg(not(windows))]
     fn load_average() -> Option<LoadAverage> {
         let load = si::System::load_average();
-        Some(LoadAverage { one: load.one, five: load.five, fifteen: load.fifteen })
+        Some(LoadAverage {
+            one: load.one,
+            five: load.five,
+            fifteen: load.fifteen,
+        })
     }
 
     #[cfg(windows)]
@@ -916,10 +959,17 @@ pub mod sysinfo {
     }
 
     impl Process {
-        pub(super) fn observed(state: &Arc<Mutex<State>>, locked: &State, process: &si::Process) -> Self {
+        pub(super) fn observed(
+            state: &Arc<Mutex<State>>,
+            locked: &State,
+            process: &si::Process,
+        ) -> Self {
             let pid = process.pid().as_u32();
             let start_time = process.start_time();
-            let seen = locked.seen.get(&pid).filter(|seen| seen.start_time == start_time);
+            let seen = locked
+                .seen
+                .get(&pid)
+                .filter(|seen| seen.start_time == start_time);
             Self {
                 state: state.clone(),
                 pid,
@@ -934,7 +984,12 @@ pub mod sysinfo {
 
         /// A handle for a PID with a start time of the caller's choosing: how a test makes "the PID was reused".
         #[cfg(test)]
-        pub(super) fn forged(state: &Arc<Mutex<State>>, pid: u32, start_time: u64, name: &str) -> Self {
+        pub(super) fn forged(
+            state: &Arc<Mutex<State>>,
+            pid: u32,
+            start_time: u64,
+            name: &str,
+        ) -> Self {
             Self {
                 state: state.clone(),
                 pid,
@@ -957,7 +1012,10 @@ pub mod sysinfo {
             fine: u64,
             name: &str,
         ) -> Self {
-            Self { fine: Some(fine), ..Self::forged(state, pid, start_time, name) }
+            Self {
+                fine: Some(fine),
+                ..Self::forged(state, pid, start_time, name)
+            }
         }
 
         /// A handle whose finer start time was not read when it was observed.
@@ -968,7 +1026,10 @@ pub mod sysinfo {
             start_time: u64,
             name: &str,
         ) -> Self {
-            Self { fine: None, ..Self::forged(state, pid, start_time, name) }
+            Self {
+                fine: None,
+                ..Self::forged(state, pid, start_time, name)
+            }
         }
 
         fn read<R>(&self, f: impl FnOnce(&State, &si::Process) -> R) -> Option<R> {
@@ -983,40 +1044,40 @@ pub mod sysinfo {
         /// refresh, as the process may have been replaced between the sample and the identity read). Without
         /// that no signal is sent and no reference is taken (nothing falls back to the whole seconds).
         fn identified(&self) -> Result<(), Error> {
-            if self.start_time == 0 || !self.confirmed || (native::FINE_START && self.fine.is_none()) {
+            if self.start_time == 0
+                || !self.confirmed
+                || (native::FINE_START && self.fine.is_none())
+            {
                 return Err(Error::UnknownIdentity);
             }
             Ok(())
         }
 
-        /// Send the signal to the observed process (and nothing else), on the blocking pool.
-        async fn signal(&self, sig: Sig) -> Result<(), Error> {
-            let (pid, start_time, fine, held) = (self.pid, self.start_time, self.fine, self.held.clone());
-            let identified = self.identified();
-            blocking(move || {
-                if pid == std::process::id() {
-                    return Err(Error::OwnProcess);
-                }
-                identified?;
-                if sig == Sig::Terminate && !native::capability().terminate {
-                    return Err(Error::Unsupported {
-                        reason: "this platform has no request to stop a process: only `kill` is available"
+        /// Send the signal to the observed process (and nothing else).
+        fn signal(&self, sig: Sig) -> Result<(), Error> {
+            let (pid, start_time, fine) = (self.pid, self.start_time, self.fine);
+            if pid == std::process::id() {
+                return Err(Error::OwnProcess);
+            }
+            self.identified()?;
+            if sig == Sig::Terminate && !native::capability().terminate {
+                return Err(Error::Unsupported {
+                    reason:
+                        "this platform has no request to stop a process: only `kill` is available"
                             .to_owned(),
-                    });
+                });
+            }
+            match &*self.held.lock() {
+                // a reference that was let go signals nothing, and is not taken again
+                Hold::Released => Err(Error::Released),
+                // bound when it was pinned
+                Hold::Held(held) => native::send(pid, start_time, fine, held.as_ref(), sig),
+                // bound for this one call
+                Hold::Never => {
+                    let once = native::acquire(pid, start_time, fine)?;
+                    native::send(pid, start_time, fine, once.as_ref(), sig)
                 }
-                match &*held.lock() {
-                    // a reference that was let go signals nothing, and is not taken again
-                    Hold::Released => Err(Error::Released),
-                    // bound when it was pinned
-                    Hold::Held(held) => native::send(pid, start_time, fine, held.as_ref(), sig),
-                    // bound for this one call
-                    Hold::Never => {
-                        let once = native::acquire(pid, start_time, fine)?;
-                        native::send(pid, start_time, fine, once.as_ref(), sig)
-                    }
-                }
-            })
-            .await
+            }
         }
     }
 
@@ -1057,7 +1118,8 @@ pub mod sysinfo {
 
         /// Its parent's PID, when it has one and the platform says; `nil` when it is gone.
         pub fn parent_pid(&self) -> Option<u32> {
-            self.read(|_, process| process.parent().map(si::Pid::as_u32)).flatten()
+            self.read(|_, process| process.parent().map(si::Pid::as_u32))
+                .flatten()
         }
 
         /// Its parent, as last measured, or `nil`. A parent that started after it is not its parent (a PID that was
@@ -1073,7 +1135,10 @@ pub mod sysinfo {
         /// The processes whose parent it is, as last measured.
         pub fn children(&self) -> Vec<Process> {
             let state = self.state.lock();
-            if state.find(self.pid, self.start_time, self.generation).is_none() {
+            if state
+                .find(self.pid, self.start_time, self.generation)
+                .is_none()
+            {
                 return Vec::new();
             }
             let me = si::Pid::from_u32(self.pid);
@@ -1090,7 +1155,12 @@ pub mod sysinfo {
 
         /// Its executable's path, when the platform says (and the person running this may see it).
         pub fn exe(&self) -> Option<String> {
-            self.read(|_, process| process.exe().map(|path| path.to_string_lossy().into_owned())).flatten()
+            self.read(|_, process| {
+                process
+                    .exe()
+                    .map(|path| path.to_string_lossy().into_owned())
+            })
+            .flatten()
         }
 
         /// Its command line, one entry per argument; empty when the platform does not say, `nil` when it is gone.
@@ -1102,7 +1172,10 @@ pub mod sysinfo {
         pub fn user(&self) -> Option<String> {
             self.read(|state, process| {
                 let id = process.user_id()?;
-                state.users.get_user_by_id(id).map(|user| user.name().to_owned())
+                state
+                    .users
+                    .get_user_by_id(id)
+                    .map(|user| user.name().to_owned())
             })
             .flatten()
         }
@@ -1116,8 +1189,11 @@ pub mod sysinfo {
         /// process of several threads passes it. `nil` until it has been in two refreshes, and when it is gone.
         pub fn cpu_usage(&self) -> Option<f64> {
             self.read(|state, process| {
-                let samples =
-                    state.seen.get(&self.pid).filter(|seen| seen.generation == self.generation)?.samples;
+                let samples = state
+                    .seen
+                    .get(&self.pid)
+                    .filter(|seen| seen.generation == self.generation)?
+                    .samples;
                 (samples >= 2).then(|| f64::from(process.cpu_usage().max(0.0)))
             })
             .flatten()
@@ -1164,24 +1240,20 @@ pub mod sysinfo {
         /// that is gone or whose PID was reused is `process_gone` or `pid_reused`. Hold one only for a process a
         /// person has selected: a reference is a descriptor or a handle, and it stays until `release`. A process whose
         /// start time is not known is `unknown_identity`; a handle that was released is `released`.
-        #[host("Wait")]
-        pub async fn pin(&self) -> Result<Binding, Error> {
-            let (pid, start_time, fine, held) = (self.pid, self.start_time, self.fine, self.held.clone());
-            let identified = self.identified();
-            blocking(move || {
-                identified?;
-                let mut hold = held.lock();
-                match &*hold {
-                    Hold::Released => return Err(Error::Released),
-                    Hold::Held(_) => {}
-                    Hold::Never => *hold = Hold::Held(native::acquire(pid, start_time, fine)?),
+        pub fn pin(&self) -> Result<Binding, Error> {
+            self.identified()?;
+            let mut hold = self.held.lock();
+            match &*hold {
+                Hold::Released => return Err(Error::Released),
+                Hold::Held(_) => {}
+                Hold::Never => {
+                    *hold = Hold::Held(native::acquire(self.pid, self.start_time, self.fine)?)
                 }
-                Ok(match &*hold {
-                    Hold::Held(held) => native::binding_of(held.as_ref()),
-                    Hold::Never | Hold::Released => Binding::StartTime,
-                })
+            }
+            Ok(match &*hold {
+                Hold::Held(held) => native::binding_of(held.as_ref()),
+                Hold::Never | Hold::Released => Binding::StartTime,
             })
-            .await
         }
 
         /// Let go of the native reference, if one is held. The handle is finished then: it signals nothing and is not
@@ -1195,15 +1267,13 @@ pub mod sysinfo {
 
         /// Ask it to stop (`SIGTERM`): it may handle the request, or ignore it. Never `kill`. `unsupported` on
         /// Windows. `process_gone`, `pid_reused` and `permission_denied` as described in the module.
-        #[host("Wait")]
-        pub async fn terminate(&self) -> Result<(), Error> {
-            self.signal(Sig::Terminate).await
+        pub fn terminate(&self) -> Result<(), Error> {
+            self.signal(Sig::Terminate)
         }
 
         /// Stop it, forced (`SIGKILL`, `TerminateProcess`): it is not asked.
-        #[host("Wait")]
-        pub async fn kill(&self) -> Result<(), Error> {
-            self.signal(Sig::Kill).await
+        pub fn kill(&self) -> Result<(), Error> {
+            self.signal(Sig::Kill)
         }
 
         /// What `tostring` gives: `process:1234 name`.
@@ -1214,5 +1284,8 @@ pub mod sysinfo {
     }
 }
 
-#[cfg(test)]
+neoc_module::module!(sysinfo, api);
+
+#[cfg(all(test, not(feature = "module")))]
+#[path = "lib_tests.rs"]
 mod tests;
