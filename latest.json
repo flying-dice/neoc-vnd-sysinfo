@@ -7,8 +7,8 @@
         "spec (aarch64-apple-darwin)": "success", 
         "spec (x86_64-apple-darwin)": "success"
     }, 
-    "commit": "2ba0d1623a9481245064da6977214c64b4766b49", 
-    "run_number": 5, 
+    "commit": "261ee62339f9ea33f2de0111f6b20cff96fa17b5", 
+    "run_number": 6, 
     "platforms": {
         "arm64": {
             "coverage": {
@@ -22,11 +22,11 @@
                 }
             }, 
             "timings": {
-                "host": 34.11, 
-                "memory": 11.9845, 
-                "cpu": 25.247
+                "host": 35.38700000000001, 
+                "cpu": 24.585000000000004, 
+                "memory": 12.705000000000002
             }, 
-            "fingerprint": "222ea33cb7d74ff0edca9cb3990d67824346c200cb2ce5c553f2a1558572bd5b"
+            "fingerprint": "3e3b35306dacd698e14643f135620167d05d50a62b911beb40523e29818d7c9b"
         }, 
         "amd64": {
             "coverage": {
@@ -40,15 +40,15 @@
                 }
             }, 
             "timings": {
-                "host": 72.19649999999999, 
-                "memory": 24.158999999999995, 
-                "cpu": 86.827
+                "host": 24.544500000000003, 
+                "cpu": 36.665, 
+                "memory": 8.85
             }, 
-            "fingerprint": "9dbca1dc29fc60b39cd7672212c9f4ea72aa609dc3d53fa489d11d96a84e55df"
+            "fingerprint": "c3657be6815897745b6ec95e90b26f023ec939dae730520f8edb506e867cbe7c"
         }
     }, 
-    "run_id": 48281903383, 
+    "run_id": 48291641706, 
     "status": "failure", 
-    "runtime": "0.3.1", 
-    "date": "2026-12-09T10:30:55Z"
+    "runtime": "0.3.2", 
+    "date": "2026-12-09T11:27:59Z"
 }
