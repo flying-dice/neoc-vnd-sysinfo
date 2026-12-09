@@ -111,8 +111,8 @@ Nothing is unpacked unless both downloads succeed and `shasum` prints `OK`. Alia
 `.luaurc` (`{ "aliases": { "sysinfo": "./native/sysinfo" } }`), require it as `require("@sysinfo")`, and grant it by its
 library name, in the project's `neoc.json` (`{ "allow": ["sysinfo"] }`) or on the command line:
 `neoc run --allow sysinfo main.luau`. The older bare-name lookup (`require("sysinfo")` with `LUA_CPATH`) still works in
-NeoC v0.3.1 but is deprecated and retired after it. Don't commit `native/`. NeoC v0.3.1 does not support native modules
-on Windows. [NeoC's native-modules guide for v0.3.1](https://github.com/flying-dice/neoc/blob/v0.3.1/_docs/native-modules/neoc.md)
+NeoC v0.3.2 but is deprecated and retired after it. Don't commit `native/`. NeoC v0.3.2 does not support native modules
+on Windows. [NeoC's native-modules guide for v0.3.2](https://github.com/flying-dice/neoc/blob/v0.3.2/_docs/native-modules/neoc.md)
 has the rest.
 
 The archive's declarations, now at `native/types/sysinfo.d.luau`, declare `require("sysinfo")` only, so luau-lsp rejects
@@ -130,7 +130,7 @@ Every check runs in the neoc module kit, the image of the NeoC version this modu
 root (use a cache volume of this module's own). It builds what it tests and writes reports to `bench/out/`:
 
 ```sh
-kit() { docker run --rm -v "$PWD:/work" -v neoc-kit-cache-sysinfo:/cache ghcr.io/flying-dice/neoc-module-kit:0.3.1 "$@"; }
+kit() { docker run --rm -v "$PWD:/work" -v neoc-kit-cache-sysinfo:/cache ghcr.io/flying-dice/neoc-module-kit:0.3.2 "$@"; }
 kit doctor --strict             # the pins and the DRY rules, as CI checks them; builds nothing
 kit spec                        # bench against Lute, then every feature against the built library
 kit spec --coverage --no-bench  # feature coverage, through the Gherkin features alone
@@ -158,9 +158,9 @@ features never meet them).
 
 ## NeoC version
 
-This module builds against NeoC v0.3.1, pinned in four places that the kit refuses to see differ: `neoc-module` and
-`neoc-module-spec` in `Cargo.toml` (`tag = "v0.3.1"`, locked in `Cargo.lock`), `ci.yml` (`native-module-ci.yml@v0.3.1`
-with `neoc: 0.3.1`), `release.yml` (`native-module-release.yml@v0.3.1` with `neoc: 0.3.1`) and the kit image (`:0.3.1`,
+This module builds against NeoC v0.3.2, pinned in four places that the kit refuses to see differ: `neoc-module` and
+`neoc-module-spec` in `Cargo.toml` (`tag = "v0.3.2"`, locked in `Cargo.lock`), `ci.yml` (`native-module-ci.yml@v0.3.2`
+with `neoc: 0.3.2`), `release.yml` (`native-module-release.yml@v0.3.2` with `neoc: 0.3.2`) and the kit image (`:0.3.2`,
 above). To move to a newer NeoC, change all of them together and run `cargo update -p neoc-module -p neoc-module-spec`,
 then regenerate the declarations and run every check.
 
@@ -190,7 +190,7 @@ through `neoc_module::testing`.
 ## Releasing
 
 A release is built by `release.yml` (NeoC's reusable workflow) for Linux x86-64 and arm64 and macOS arm64 and x86-64:
-it builds the library, checks it with NeoC v0.3.1's `neoc`, packages `neoc-sysinfo-<version>-<target>.tar.gz`
+it builds the library, checks it with NeoC v0.3.2's `neoc`, packages `neoc-sysinfo-<version>-<target>.tar.gz`
 (the library, `types/sysinfo.d.luau`, `manifest.json`) and its `.sha256`, specs each unpacked archive, and on a tag
 `v<version>` (`Cargo.toml`'s version) attaches them to the GitHub release.
 
