@@ -2,8 +2,9 @@
 //! types, performance), run against the built module as a black box by the neoc module kit (`neoc-kit spec`).
 //!
 //! The scenarios that need a process to look at start one here, in Rust, and hand its PID to the script: a child that
-//! sleeps, or one that ignores the request to stop. They only ever signal those children, never any other process, and
-//! the children are killed when the scenario ends, however it ends.
+//! sleeps, one that ends when asked to, or one that ignores the request to stop. They only ever signal those children,
+//! never any other process. The child of the stale-snapshot scenario stays alive for the script's observations and is
+//! stopped through the API; all children are cleaned up when the scenario ends, however it ends.
 
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -63,10 +64,19 @@ fn reap(child: Shared) {
 }
 
 /// Luau every script of a scenario has: `wait(ms)` really waits (`os.clock` is the monotonic clock in Luau), since
-/// the module measures between two moments and a script owns its own clock.
+/// the module measures between two moments and a script owns its own clock; and `ended(pid)`, which waits (at most
+/// 10 s) until a measurement of its own, never the system under test's, no longer lists the process.
 const PRELUDE: &str = "local function wait(ms)\n\
     local start = os.clock()\n\
     while (os.clock() - start) * 1000 < ms do end\n\
+    end\n\
+    local function ended(pid)\n\
+    local deadline = os.clock() + 10\n\
+    while os.clock() < deadline do\n\
+    if assert(sysinfo.system()):process(pid) == nil then return true end\n\
+    wait(50)\n\
+    end\n\
+    return false\n\
     end\n";
 
 /// The call of a scenario: the Luau its steps wrote, then `body`, run as a function whose results are the call's.
@@ -79,6 +89,17 @@ fn script(world: &mut Spec, body: &str) {
 fn sleeper() -> Command {
     let mut command = Command::new("sleep");
     command.arg("60");
+    command
+}
+
+/// A program that ends, by itself and with success, when it is asked to stop (`SIGTERM`), and otherwise after about
+/// two minutes: its end is the script's to choose, so no slow start can outlive it, and none abandoned lingers.
+fn obliging() -> Command {
+    let mut command = Command::new("sh");
+    command.args([
+        "-c",
+        "trap 'exit 0' TERM; i=0; while [ $i -lt 2400 ]; do sleep 0.05; i=$((i+1)); done",
+    ]);
     command
 }
 
@@ -131,11 +152,9 @@ fn measured_after(world: &mut Spec, ms: u64) {
         .push(format!("wait({ms})\nassert(system:refresh_processes())"));
 }
 
-#[given(regex = r#"^a child process "(\w+)" that exits by itself after (\d+) ms$"#)]
-fn short_lived_child(world: &mut Spec, name: String, ms: u64) {
-    let mut command = Command::new("sleep");
-    command.arg(format!("{}.{:03}", ms / 1000, ms % 1000));
-    start(world, &name, command);
+#[given(regex = r#"^a child process "(\w+)" that exits by itself when asked to stop$"#)]
+fn obliging_child(world: &mut Spec, name: String) {
+    start(world, &name, obliging());
 }
 
 // ---------------------------------------------------------------- a call, and what comes back

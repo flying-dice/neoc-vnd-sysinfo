@@ -5,17 +5,22 @@ Feature: Look at the processes on the machine
 
   Scenario: Reading does not measure, so a process that has gone is still there until the next refresh
     Given a new system
-    And a child process "child" that exits by itself after 4000 ms
+    And a child process "child" that exits by itself when asked to stop
     When I run
       """
       assert(system:process(child) ~= nil, "the first measurement found it")
-      wait(4300)
+      wait(300)
+      assert(system:refresh_processes())
+      -- seen twice, so it can be asked to stop; it ends by itself, as a measurement of its own sees
+      assert(assert(system:process(child)):terminate())
+      assert(ended(child), "the child process did not end")
       -- it has exited, but nothing was measured since: reading is not measuring
       local listed = false
       for _, process in system:processes() do
         if process.pid == child then listed = true end
       end
       if system:process(child) == nil or not listed then return "reading refreshed" end
+      wait(300)
       assert(system:refresh_processes())
       return system:process(child) == nil
       """
