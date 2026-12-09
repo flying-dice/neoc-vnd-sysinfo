@@ -1,18 +1,5 @@
 # neoc-vnd-sysinfo
 
-[![Live CI status](https://github.com/flying-dice/neoc-vnd-sysinfo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/flying-dice/neoc-vnd-sysinfo/actions/workflows/ci.yml)
-
-<a href="https://github.com/flying-dice/neoc-vnd-sysinfo/actions/workflows/ci.yml">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/flying-dice/neoc-vnd-sysinfo/metrics/dashboard.dark.svg">
-    <img alt="Module health dashboard from this repository's metrics branch" src="https://raw.githubusercontent.com/flying-dice/neoc-vnd-sysinfo/metrics/dashboard.light.svg" width="420">
-  </picture>
-</a>
-
-The dashboard image is read from this repository's dedicated `metrics` branch. The shared native-module CI workflow
-updates it after each push or manual run on `main`; a measurement that CI could not collect is shown as unavailable. No
-figures are copied into this README. The CI badge above is live.
-
 `sysinfo` is a native [NeoC](https://github.com/flying-dice/neoc) module: what the machine is doing (processor, memory,
 swap, disks, network, host) and the processes on it, over the [`sysinfo`](https://crates.io/crates/sysinfo) crate, with
 the platform's own process identity and signals (a `pidfd` on Linux, a process handle on Windows) so that a signal
@@ -83,8 +70,7 @@ mebibytes.
   (`benches/units.rs`) count their instructions, next to floors that run the `sysinfo` crate's own calls without the
   module.
 
-The measured times are in each run's `bench.md`, which the kit writes and CI uploads, and on the dashboard above once it
-is published; this README copies none of them.
+The measured times are in each run's `bench.md`, which the kit writes and CI uploads, and in the [CI runs](https://github.com/flying-dice/neoc-vnd-sysinfo/actions/workflows/ci.yml) once they are published; this README copies none of them.
 
 ## Get the library
 
@@ -112,7 +98,7 @@ Nothing is unpacked unless both downloads succeed and `shasum` prints `OK`. Alia
 library name, in the project's `neoc.json` (`{ "allow": ["sysinfo"] }`) or on the command line:
 `neoc run --allow sysinfo main.luau`. The older bare-name lookup (`require("sysinfo")` with `LUA_CPATH`) still works in
 NeoC v0.3.2 but is deprecated and retired after it. Don't commit `native/`. NeoC v0.3.2 does not support native modules
-on Windows. [NeoC's native-modules guide for v0.3.2](https://github.com/flying-dice/neoc/blob/v0.3.2/_docs/native-modules/neoc.md)
+on Windows. [NeoC's native-modules guide for v0.3.3](https://github.com/flying-dice/neoc/blob/v0.3.3/_docs/native-modules/neoc.md)
 has the rest.
 
 The archive's declarations, now at `native/types/sysinfo.d.luau`, declare `require("sysinfo")` only, so luau-lsp rejects
@@ -130,7 +116,7 @@ Every check runs in the neoc module kit, the image of the NeoC version this modu
 root (use a cache volume of this module's own). It builds what it tests and writes reports to `bench/out/`:
 
 ```sh
-kit() { docker run --rm -v "$PWD:/work" -v neoc-kit-cache-sysinfo:/cache ghcr.io/flying-dice/neoc-module-kit:0.3.2 "$@"; }
+kit() { docker run --rm -v "$PWD:/work" -v neoc-kit-cache-sysinfo:/cache ghcr.io/flying-dice/neoc-module-kit:0.3.3 "$@"; }
 kit doctor --strict             # the pins and the DRY rules, as CI checks them; builds nothing
 kit spec                        # bench against Lute, then every feature against the built library
 kit spec --coverage --no-bench  # feature coverage, through the Gherkin features alone
@@ -158,9 +144,9 @@ features never meet them).
 
 ## NeoC version
 
-This module builds against NeoC v0.3.2, pinned in four places that the kit refuses to see differ: `neoc-module` and
-`neoc-module-spec` in `Cargo.toml` (`tag = "v0.3.2"`, locked in `Cargo.lock`), `ci.yml` (`native-module-ci.yml@v0.3.2`
-with `neoc: 0.3.2`), `release.yml` (`native-module-release.yml@v0.3.2` with `neoc: 0.3.2`) and the kit image (`:0.3.2`,
+This module builds against NeoC v0.3.3, pinned in four places that the kit refuses to see differ: `neoc-module` and
+`neoc-module-spec` in `Cargo.toml` (`tag = "v0.3.3"`, locked in `Cargo.lock`), `ci.yml` (`native-module-ci.yml@v0.3.3`
+with `neoc: 0.3.3`), `release.yml` (`native-module-release.yml@v0.3.3` with `neoc: 0.3.3`) and the kit image (`:0.3.3`,
 above). To move to a newer NeoC, change all of them together and run `cargo update -p neoc-module -p neoc-module-spec`,
 then regenerate the declarations and run every check.
 
@@ -190,7 +176,7 @@ through `neoc_module::testing`.
 ## Releasing
 
 A release is built by `release.yml` (NeoC's reusable workflow) for Linux x86-64 and arm64 and macOS arm64 and x86-64:
-it builds the library, checks it with NeoC v0.3.2's `neoc`, packages `neoc-sysinfo-<version>-<target>.tar.gz`
+it builds the library, checks it with NeoC v0.3.3's `neoc`, packages `neoc-sysinfo-<version>-<target>.tar.gz`
 (the library, `types/sysinfo.d.luau`, `manifest.json`) and its `.sha256`, specs each unpacked archive, and on a tag
 `v<version>` (`Cargo.toml`'s version) attaches them to the GitHub release.
 
