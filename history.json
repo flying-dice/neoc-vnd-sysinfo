@@ -8,8 +8,60 @@
             "kit (linux/amd64)": "failure", 
             "spec (x86_64-apple-darwin)": "failure"
         }, 
-        "commit": "b919ad713a6f00ede2a8d3464e9aec858cac87ce", 
+        "runtime": "0.3.0", 
         "run_number": 3, 
+        "platforms": {
+            "arm64": {
+                "coverage": {
+                    "features": {
+                        "total": 692, 
+                        "covered": 635
+                    }, 
+                    "units": {
+                        "total": 733, 
+                        "covered": 709
+                    }
+                }, 
+                "timings": {
+                    "host": 34.1015, 
+                    "memory": 12.4355, 
+                    "cpu": 24.653
+                }
+            }, 
+            "amd64": {
+                "coverage": {
+                    "features": {
+                        "total": 692, 
+                        "covered": 635
+                    }, 
+                    "units": {
+                        "total": 733, 
+                        "covered": 709
+                    }
+                }, 
+                "timings": {
+                    "host": 64.75450000000001, 
+                    "memory": 19.8025, 
+                    "cpu": 75.756
+                }
+            }
+        }, 
+        "run_id": 48211368455, 
+        "date": "2026-12-09T02:13:54Z", 
+        "commit": "b919ad713a6f00ede2a8d3464e9aec858cac87ce", 
+        "status": "failure"
+    },
+    {
+        "attempt": 1, 
+        "jobs": {
+            "one NeoC version": "success", 
+            "spec (aarch64-apple-darwin)": "success", 
+            "kit (linux/arm64)": "failure", 
+            "kit (linux/amd64)": "failure", 
+            "spec (x86_64-apple-darwin)": "success"
+        }, 
+        "commit": "5a8ffbfd17950fc5b04197c5df6efa1eb3389e1a", 
+        "run_number": 4, 
         "platforms": {
             "arm64": {
                 "coverage": {
@@ -23,9 +75,9 @@
                     }
                 }, 
                 "timings": {
-                    "host": 34.1015, 
-                    "memory": 12.4355, 
-                    "cpu": 24.653
+                    "host": 34.0465, 
+                    "memory": 11.932500000000001, 
+                    "cpu": 24.207500000000003
                 }
             }, 
             "amd64": {
@@ -40,15 +92,15 @@
                     }
                 }, 
                 "timings": {
-                    "host": 64.75450000000001, 
-                    "memory": 19.8025, 
-                    "cpu": 75.756
+                    "host": 24.570999999999998, 
+                    "memory": 9.0085, 
+                    "cpu": 36.432
                 }
             }
         }, 
-        "run_id": 48211368455, 
+        "run_id": 48221111123, 
         "status": "failure", 
         "runtime": "0.3.0", 
-        "date": "2026-12-09T02:13:54Z"
+        "date": "2026-12-09T03:28:15Z"
     }
 ]
